@@ -94,7 +94,8 @@ jobs:
           send() {
             event="$1"
             cmd=$(jq -r --arg e "$event" '.hooks[$e][0].hooks[0].command' plugins/keybeacon/hooks/hooks.json)
-            echo "{\"session_id\":\"ci\",\"hook_event_name\":\"$event\"}" | bash -c "$cmd"
+            echo "{\"session_id\":\"ci\",\"hook_event_name\":\"$event\"}" \
+              | CLAUDE_PLUGIN_ROOT=plugins/keybeacon KEYBEACON_BIN="$B" bash -c "$cmd"
           }
           send SessionStart; send UserPromptSubmit; send PreToolUse
           "$B" status | tee s1.json; grep -q '"status": "working"' s1.json

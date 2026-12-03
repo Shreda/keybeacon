@@ -86,14 +86,13 @@ systemctl --user daemon-reload && systemctl --user enable --now keybeacon
 ### WSL2
 
 Run the Windows binary, since the key is attached to Windows, and install the plugin in
-Claude Code inside WSL. With mirrored networking (`networkingMode=mirrored` in
-`.wslconfig`) this works as is. Otherwise start the daemon with
-`--listen 0.0.0.0:17811`, allow port 17811 in Windows Firewall, and point the hooks at
-Windows:
+Claude Code inside WSL. Put `keybeacon.exe` in a folder on your Windows PATH. WSL can
+see that PATH, so the hooks find and run the Windows binary, and it reaches the daemon
+on Windows without any network setup. Each hook takes about 150 ms this way.
 
-```sh
-export KEYBEACON_URL="http://$(ip route show default | awk '{print $3}'):17811"
-```
+To make hooks faster, also install the Linux binary in WSL (`~/.local/bin/keybeacon`).
+The hooks prefer it, but it only reaches the Windows daemon when WSL uses mirrored
+networking (`networkingMode=mirrored` in `.wslconfig`).
 
 ## Install without the marketplace
 
@@ -119,14 +118,18 @@ claude --plugin-dir /path/to/keybeacon/plugins/keybeacon
 # Or copy the hooks into ~/.claude/settings.json, keeping your existing hooks (needs jq)
 cp ~/.claude/settings.json ~/.claude/settings.json.bak
 jq --slurpfile kb plugins/keybeacon/hooks/hooks.json '
-  .hooks = reduce ($kb[0].hooks | to_entries[]) as $e
-    (.hooks // {}; .[$e.key] = ((.[$e.key] // []) + $e.value))
+  ($kb[0].hooks | map_values(map(.hooks |= map(.command = "keybeacon hook")))) as $new
+  | .hooks = reduce ($new | to_entries[]) as $e
+      (.hooks // {}; .[$e.key] = ((.[$e.key] // []) + $e.value))
 ' ~/.claude/settings.json.bak > ~/.claude/settings.json
 ```
 
-To remove copied hooks later, restore the backup.
+To remove copied hooks later, restore the backup. Copied hooks run `keybeacon hook`, so
+the binary must be on the PATH Claude Code starts with.
 
-The hooks use `curl`. To avoid it, replace each hook command with `keybeacon hook`.
+The plugin's hooks run `keybeacon hook`, which forwards each event to the daemon and
+never fails. They look for the binary in `$KEYBEACON_BIN`, then on PATH, then in
+`~/.local/bin`, then for `keybeacon.exe`. If none is found the hooks do nothing.
 
 ## Usage
 

@@ -33,7 +33,7 @@ cross-site request without a CORS preflight, which the daemon never approves, so
 pages can't drive the light. The daemon also rejects any `Host` other than `localhost`
 or an IP address, which blocks DNS rebinding.
 
-`--listen 0.0.0.0:17811` (for WSL without mirrored networking) exposes the same
+Running the daemon with `--listen 0.0.0.0:17811` exposes the same
 unauthenticated endpoint to your network. Restrict the port to the WSL subnet in your
 firewall.
 
