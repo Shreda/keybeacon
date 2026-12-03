@@ -33,9 +33,8 @@ cross-site request without a CORS preflight, which the daemon never approves, so
 pages can't drive the light. The daemon also rejects any `Host` other than `localhost`
 or an IP address, which blocks DNS rebinding.
 
-Running the daemon with `--listen 0.0.0.0:17811` exposes the same
-unauthenticated endpoint to your network. Restrict the port to the WSL subnet in your
-firewall.
+Running the daemon with `--listen 0.0.0.0:17811` exposes the same unauthenticated
+endpoint to your network, so limit who can reach that port in your firewall.
 
 Hook events include your working directory and session id. They go only to the daemon
 URL you configure and are kept in memory, not on disk.
