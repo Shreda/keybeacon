@@ -1,0 +1,25 @@
+[package]
+name = "keybeacon"
+version = "0.1.0"
+edition = "2021"
+description = "Drive a Keychron Q0 Mini 8K action key's RGB from Claude Code hooks: green while Claude works, flashing red while it waits for you."
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+ctrlc = { version = "3", features = ["termination"] }
+env_logger = "0.11"
+# linux-native-basic-udev: pure-Rust hidraw backend (no libudev needed).
+# windows-native: pure-Rust Windows backend. macos-shared-device: open non-exclusively
+# so Keychron Launcher / VIA can still talk to the key.
+hidapi = { version = "2.6", default-features = false, features = ["linux-native-basic-udev", "windows-native", "macos-shared-device"] }
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tiny_http = "0.12"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

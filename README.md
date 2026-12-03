@@ -1,0 +1,154 @@
+# keybeacon
+
+A physical status light for Claude Code, built on the
+[Keychron Q0 Mini 8K action key](https://www.keychron.com/products/keychron-q0-mini-8k-action-key).
+
+| Claude is...                            | Key shows                          |
+| --------------------------------------- | ---------------------------------- |
+| working (thinking, running tools)       | **solid green**                    |
+| waiting for you (prompt done, permission, question) | **flashing red**       |
+| idle / no sessions                      | your normal lighting               |
+
+Works on Windows, macOS and Linux, including Claude Code inside WSL2 with the key
+plugged into Windows.
+
+## How it works
+
+```
+ Claude Code session(s)                          machine the key is plugged into
+ ┌──────────────────────┐   HTTP POST /hook     ┌──────────────────────────┐  VIA raw HID   ┌──────────┐
+ │ keybeacon plugin     │ ────────────────────▶ │ keybeacon daemon         │ ─────────────▶ │ Q0 Mini  │
+ │ (hooks → curl)       │  127.0.0.1:17811      │ per-session state, blink │  (no flashing) │ 8K key   │
+ └──────────────────────┘                       └──────────────────────────┘                └──────────┘
+```
+
+* **Plugin** – Claude Code hooks pipe each lifecycle event's JSON to the daemon
+  with `curl`. Nothing to install on the Claude side besides the plugin.
+* **Daemon** – owns the key, keeps state *per session*, and combines them:
+  any session waiting → red, else any working → green, else idle. So any number
+  of Claude sessions share one key, and the key always tells you if *something*
+  needs you. `keybeacon status` shows which session it is.
+* **Key** – stock Keychron firmware. The daemon speaks the VIA protocol over the
+  raw HID interface (usage page `0xFF60`), the same one Keychron Launcher / VIA
+  use. Changes are never saved to EEPROM, so unplugging the key, or the daemon
+  exiting, restores your own lighting.
+
+### Event mapping
+
+| Hook event                                                                    | State   |
+| ----------------------------------------------------------------------------- | ------- |
+| `UserPromptSubmit`, `PreToolUse`, `PostToolUse[Failure]`, `PostToolBatch`, `PreCompact`, `PostCompact`, `PermissionDenied`, `ElicitationResult` | working |
+| `Stop`, `StopFailure`, `PermissionRequest`, `Elicitation`, `Notification` (`permission_prompt`, `idle_prompt`, `elicitation_*`, `agent_needs_input`) | waiting |
+| `SessionStart`                                                                | idle    |
+| `SessionEnd`                                                                  | forgotten |
+
+Subagent events can only raise attention (a subagent's permission prompt turns
+the key red) and never turn it green, so a background subagent can't hide a
+pending prompt.
+
+Hooks run synchronously on purpose: async hooks can arrive out of order (e.g.
+`Stop` before the last `PostToolUse`), which would leave the key green. Each
+call is a ~ms localhost POST, capped at 1s, and never fails the hook.
+
+**Known gap:** pressing Esc to interrupt Claude fires no hook. The key stays
+green until the next event, or until `--working-timeout-min` (15 min) elapses.
+
+## Install
+
+### 1. Daemon (on the machine the key is plugged into)
+
+Download a binary from Releases, or build it:
+
+```sh
+cargo build --release            # native
+cargo build --release --target x86_64-pc-windows-gnu   # Windows .exe from Linux/WSL (needs mingw-w64)
+```
+
+Check it sees the key, then run the hardware self-test (green 3s, red flash 4s, restore):
+
+```sh
+keybeacon devices    # should show 3434:040b ... <-- VIA raw HID
+keybeacon test
+```
+
+Start at login:
+
+```sh
+keybeacon install-startup            # extra daemon flags may follow, e.g. --waiting-style breathe
+```
+
+* **Windows** – adds a hidden-window script to the Startup folder; logs to
+  `%LOCALAPPDATA%\keybeacon\daemon.log`. Run the printed `wscript ...` command to start it now.
+* **macOS** – adds a LaunchAgent. macOS may ask to allow *Input Monitoring* for the binary.
+* **Linux** – adds a systemd user unit. Install the udev rule first so your user can open the key:
+  `sudo cp contrib/99-keybeacon.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger`
+
+### 2. Plugin (in Claude Code)
+
+```
+/plugin marketplace add Shreda/keybeacon
+/plugin install keybeacon@keybeacon
+```
+
+Restart Claude Code (hooks load at session start). The private repo needs `gh auth` / git access.
+
+### WSL2
+
+Run the **Windows** daemon (`keybeacon.exe`) – the key stays attached to Windows.
+Claude Code in WSL reaches it at `127.0.0.1` when WSL uses mirrored networking
+(`networkingMode=mirrored` in `%USERPROFILE%\.wslconfig`).
+
+Without mirrored networking, run the daemon with `--listen 0.0.0.0:17811`,
+allow the port in Windows Firewall, and point the hooks at the Windows host:
+
+```sh
+export KEYBEACON_URL="http://$(ip route show default | awk '{print $3}'):17811"
+```
+
+(set it in your shell profile or in Claude Code's `settings.json` `env` block).
+
+The default port 17811 is deliberately below 32768: with mirrored networking,
+Windows reserves WSL's ephemeral port range (32768–60999) and binding there fails
+with `os error 10048`.
+
+## Commands
+
+```
+keybeacon daemon [--fake] [--waiting-style blink|breathe] [--blink-ms 500]
+                 [--brightness 255] [--working-hue 85] [--waiting-hue 0]
+                 [--idle restore|off] [--working-timeout-min 15]
+                 [--waiting-timeout-min 480] [--listen 127.0.0.1:17811]
+                 [--log-file PATH] [--resnapshot] [--vid 3434 --pid 040b]
+keybeacon status                 # combined state + every session
+keybeacon set working|waiting|idle|clear [--session NAME]
+keybeacon reset                  # forget all sessions
+keybeacon hook                   # alternative to curl: forward hook JSON on stdin
+keybeacon devices [--all]
+keybeacon test
+keybeacon install-startup / uninstall-startup
+```
+
+Hues use QMK's 0–255 wheel: 0 red, 21 orange, 43 yellow, 85 green, 128 cyan, 170 blue, 213 magenta.
+
+`--fake` simulates the key and logs every lighting change: useful for trying the
+hooks without hardware.
+
+## Troubleshooting
+
+* **`keybeacon status` → connection refused** – daemon not running, or (WSL) not reachable; see WSL2 above.
+* **`connected: false`** – check `device_error`. The key isn't plugged in, or
+  something else holds it (close Keychron Launcher / VIA tabs), or on Linux the udev rule is missing.
+* **Idle lighting is wrong** – the daemon remembers your lighting in
+  `idle-lighting.json` (in `%LOCALAPPDATA%\keybeacon`, `~/Library/Application Support/keybeacon`
+  or `~/.local/state/keybeacon`). If you changed it in Keychron Launcher, restart the daemon,
+  or pass `--resnapshot`.
+* **Key stuck red after closing a terminal** – sessions killed without `SessionEnd`
+  stay waiting until `--waiting-timeout-min`. `keybeacon reset` clears them.
+* **Debug hooks** – `KEYBEACON_DEBUG=1 keybeacon hook < event.json`, or `RUST_LOG=debug keybeacon daemon`.
+
+## Hardware notes
+
+From Keychron's [Q0 Mini 8K VIA definition](https://www.keychron.com/blogs/news/firmware-and-json-files-of-the-keychron-q0-mini-8k-action-key):
+VID `0x3434`, PID `0x040B`, RGB Matrix on VIA channel 3 (brightness=1, effect=2,
+speed=3, color=4), effects 0 None, 1 Solid, 2 Breathing, 3 Cycle All, 4 Reactive, 5 Splash.
+If a firmware update changes the PID, pass `--pid`.

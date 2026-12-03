@@ -1,0 +1,54 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, bin: keybeacon }
+          - { os: macos-latest, target: aarch64-apple-darwin, bin: keybeacon }
+          - { os: macos-latest, target: x86_64-apple-darwin, bin: keybeacon }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, bin: keybeacon.exe }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Test
+        if: matrix.target != 'x86_64-apple-darwin'
+        run: cargo test --locked
+      - name: Build
+        run: cargo build --locked --release --target ${{ matrix.target }}
+      - name: Package
+        shell: bash
+        run: |
+          mkdir dist
+          cp target/${{ matrix.target }}/release/${{ matrix.bin }} dist/
+          cd dist && tar czf ../keybeacon-${{ matrix.target }}.tar.gz ${{ matrix.bin }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: keybeacon-${{ matrix.target }}
+          path: keybeacon-${{ matrix.target }}.tar.gz
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" keybeacon-*.tar.gz --repo "${GITHUB_REPOSITORY}" --generate-notes

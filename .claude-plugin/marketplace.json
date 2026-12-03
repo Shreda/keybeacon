@@ -1,0 +1,14 @@
+{
+  "name": "keybeacon",
+  "owner": {
+    "name": "Shreda"
+  },
+  "plugins": [
+    {
+      "name": "keybeacon",
+      "description": "Claude Code status light hooks for the Keychron Q0 Mini 8K action key",
+      "source": "./plugins/keybeacon"
+    }
+  ],
+  "description": "Physical status light for Claude Code (Keychron Q0 Mini 8K)"
+}

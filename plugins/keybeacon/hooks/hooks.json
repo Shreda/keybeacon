@@ -1,0 +1,181 @@
+{
+  "description": "Forward session lifecycle events to the keybeacon daemon (status light).",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -fsS -m 1 --connect-timeout 0.3 -H 'X-Keybeacon: 1' -H 'Content-Type: application/json' --data-binary @- \"${KEYBEACON_URL:-http://127.0.0.1:17811}/hook\" >/dev/null 2>&1 || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -fsS -m 1 --connect-timeout 0.3 -H 'X-Keybeacon: 1' -H 'Content-Type: application/json' --data-binary @- \"${KEYBEACON_URL:-http://127.0.0.1:17811}/hook\" >/dev/null 2>&1 || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -fsS -m 1 --connect-timeout 0.3 -H 'X-Keybeacon: 1' -H 'Content-Type: application/json' --data-binary @- \"${KEYBEACON_URL:-http://127.0.0.1:17811}/hook\" >/dev/null 2>&1 || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -fsS -m 1 --connect-timeout 0.3 -H 'X-Keybeacon: 1' -H 'Content-Type: application/json' --data-binary @- \"${KEYBEACON_URL:-http://127.0.0.1:17811}/hook\" >/dev/null 2>&1 || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -fsS -m 1 --connect-timeout 0.3 -H 'X-Keybeacon: 1' -H 'Content-Type: application/json' --data-binary @- \"${KEYBEACON_URL:-http://127.0.0.1:17811}/hook\" >/dev/null 2>&1 || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PostToolBatch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -fsS -m 1 --connect-timeout 0.3 -H 'X-Keybeacon: 1' -H 'Content-Type: application/json' --data-binary @- \"${KEYBEACON_URL:-http://127.0.0.1:17811}/hook\" >/dev/null 2>&1 || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -fsS -m 1 --connect-timeout 0.3 -H 'X-Keybeacon: 1' -H 'Content-Type: application/json' --data-binary @- \"${KEYBEACON_URL:-http://127.0.0.1:17811}/hook\" >/dev/null 2>&1 || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -fsS -m 1 --connect-timeout 0.3 -H 'X-Keybeacon: 1' -H 'Content-Type: application/json' --data-binary @- \"${KEYBEACON_URL:-http://127.0.0.1:17811}/hook\" >/dev/null 2>&1 || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -fsS -m 1 --connect-timeout 0.3 -H 'X-Keybeacon: 1' -H 'Content-Type: application/json' --data-binary @- \"${KEYBEACON_URL:-http://127.0.0.1:17811}/hook\" >/dev/null 2>&1 || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "Elicitation": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -fsS -m 1 --connect-timeout 0.3 -H 'X-Keybeacon: 1' -H 'Content-Type: application/json' --data-binary @- \"${KEYBEACON_URL:-http://127.0.0.1:17811}/hook\" >/dev/null 2>&1 || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "ElicitationResult": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -fsS -m 1 --connect-timeout 0.3 -H 'X-Keybeacon: 1' -H 'Content-Type: application/json' --data-binary @- \"${KEYBEACON_URL:-http://127.0.0.1:17811}/hook\" >/dev/null 2>&1 || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -fsS -m 1 --connect-timeout 0.3 -H 'X-Keybeacon: 1' -H 'Content-Type: application/json' --data-binary @- \"${KEYBEACON_URL:-http://127.0.0.1:17811}/hook\" >/dev/null 2>&1 || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -fsS -m 1 --connect-timeout 0.3 -H 'X-Keybeacon: 1' -H 'Content-Type: application/json' --data-binary @- \"${KEYBEACON_URL:-http://127.0.0.1:17811}/hook\" >/dev/null 2>&1 || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -fsS -m 1 --connect-timeout 0.3 -H 'X-Keybeacon: 1' -H 'Content-Type: application/json' --data-binary @- \"${KEYBEACON_URL:-http://127.0.0.1:17811}/hook\" >/dev/null 2>&1 || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -fsS -m 1 --connect-timeout 0.3 -H 'X-Keybeacon: 1' -H 'Content-Type: application/json' --data-binary @- \"${KEYBEACON_URL:-http://127.0.0.1:17811}/hook\" >/dev/null 2>&1 || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -fsS -m 1 --connect-timeout 0.3 -H 'X-Keybeacon: 1' -H 'Content-Type: application/json' --data-binary @- \"${KEYBEACON_URL:-http://127.0.0.1:17811}/hook\" >/dev/null 2>&1 || true",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}
