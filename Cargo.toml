@@ -1,6 +1,6 @@
 [package]
 name = "keybeacon"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "Drive a Keychron Q0 Mini 8K action key's RGB from Claude Code hooks: green while Claude works, flashing red while it waits for you."
 license = "MIT"

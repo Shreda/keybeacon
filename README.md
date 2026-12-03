@@ -58,6 +58,7 @@ green until the next event, or until `--working-timeout-min` (15 min) elapses.
 ```sh
 # 1. Binary (Apple Silicon; use *x86_64-apple* on Intel)
 gh release download --repo Shreda/keybeacon --pattern '*aarch64-apple*'
+gh attestation verify keybeacon-aarch64-apple-darwin.tar.gz --repo Shreda/keybeacon   # proves CI built it from this repo
 tar -xzf keybeacon-aarch64-apple-darwin.tar.gz
 mkdir -p ~/.local/bin && mv keybeacon ~/.local/bin/
 xattr -d com.apple.quarantine ~/.local/bin/keybeacon 2>/dev/null || true   # only needed if Gatekeeper blocks it
@@ -118,7 +119,7 @@ keybeacon install-startup            # extra daemon flags may follow, e.g. --wai
 /plugin install keybeacon@keybeacon
 ```
 
-Restart Claude Code (hooks load at session start). The private repo needs `gh auth` / git access.
+Restart Claude Code (hooks load at session start).
 
 ### Manual install (no marketplace)
 
@@ -247,3 +248,8 @@ From Keychron's [Q0 Mini 8K VIA definition](https://www.keychron.com/blogs/news/
 VID `0x3434`, PID `0x040B`, RGB Matrix on VIA channel 3 (brightness=1, effect=2,
 speed=3, color=4), effects 0 None, 1 Solid, 2 Breathing, 3 Cycle All, 4 Reactive, 5 Splash.
 If a firmware update changes the PID, pass `--pid`.
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for verifying releases (build provenance, checksums)
+and the threat model.
