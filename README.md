@@ -14,12 +14,41 @@ plugged into Windows.
 
 ## How it works
 
+```mermaid
+flowchart LR
+    subgraph claude["Claude Code (any number of sessions)"]
+        S1["session A<br/>keybeacon plugin"]
+        S2["session B<br/>keybeacon plugin"]
+    end
+    subgraph host["machine the key is plugged into"]
+        D["keybeacon daemon<br/>per-session state · blink timer<br/>127.0.0.1:17811"]
+    end
+    K[("Keychron Q0 Mini 8K<br/>stock firmware")]
+
+    S1 -- "hook JSON<br/>curl POST /hook" --> D
+    S2 -- "hook JSON<br/>curl POST /hook" --> D
+    D -- "VIA raw HID<br/>colour / effect / brightness<br/>(RAM only, never EEPROM)" --> K
 ```
- Claude Code session(s)                          machine the key is plugged into
- ┌──────────────────────┐   HTTP POST /hook     ┌──────────────────────────┐  VIA raw HID   ┌──────────┐
- │ keybeacon plugin     │ ────────────────────▶ │ keybeacon daemon         │ ─────────────▶ │ Q0 Mini  │
- │ (hooks → curl)       │  127.0.0.1:17811      │ per-session state, blink │  (no flashing) │ 8K key   │
- └──────────────────────┘                       └──────────────────────────┘                └──────────┘
+
+Per session, hook events move a small state machine; the key shows the most
+urgent state across all sessions (waiting › working › idle):
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Idle: SessionStart
+    Idle --> Working: UserPromptSubmit
+    Working --> Waiting: Stop / PermissionRequest / Notification
+    Waiting --> Working: prompt answered (UserPromptSubmit / PostToolUse)
+    Working --> Idle: 15 min silent (Esc interrupt)
+    Waiting --> Idle: 8 h timeout (session killed)
+    Idle --> [*]: SessionEnd
+    Working --> [*]: SessionEnd
+    Waiting --> [*]: SessionEnd
+
+    note right of Working: solid green
+    note right of Waiting: flashing red
+    note left of Idle: your own lighting
 ```
 
 * **Plugin** – Claude Code hooks pipe each lifecycle event's JSON to the daemon
