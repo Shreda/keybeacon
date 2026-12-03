@@ -92,6 +92,68 @@ keybeacon install-startup            # extra daemon flags may follow, e.g. --wai
 
 Restart Claude Code (hooks load at session start). The private repo needs `gh auth` / git access.
 
+### Manual install (no marketplace)
+
+**Daemon binary** – either grab a release archive (Windows 10+ ships `tar`):
+
+```sh
+gh release download --repo Shreda/keybeacon --pattern '*windows*'   # or *linux*, *aarch64-apple*, *x86_64-apple*
+tar -xzf keybeacon-*.tar.gz
+```
+
+or build from source:
+
+```sh
+git clone git@github.com:Shreda/keybeacon.git
+cd keybeacon
+cargo build --release
+# Linux/macOS
+install -m 755 target/release/keybeacon ~/.local/bin/
+# Windows (PowerShell)
+#   mkdir $env:LOCALAPPDATA\keybeacon -Force; copy target\release\keybeacon.exe $env:LOCALAPPDATA\keybeacon\
+```
+
+Put the binary somewhere permanent *before* `keybeacon install-startup`: the login
+item records the binary's current path.
+
+**Hooks** – pick one:
+
+1. *Local marketplace from the clone* (gets updates via `git pull` + `/plugin marketplace update`):
+   ```
+   /plugin marketplace add /path/to/keybeacon
+   /plugin install keybeacon@keybeacon
+   ```
+
+2. *One-off session, no install* (good for a first test):
+   ```sh
+   claude --plugin-dir /path/to/keybeacon/plugins/keybeacon
+   ```
+
+3. *Copy the hooks into your settings* (no plugin at all). Merges
+   `plugins/keybeacon/hooks/hooks.json` into `~/.claude/settings.json`, keeping
+   any hooks you already have (backs up the original first; needs `jq`):
+   ```sh
+   cp ~/.claude/settings.json ~/.claude/settings.json.bak
+   jq --slurpfile kb plugins/keybeacon/hooks/hooks.json '
+     .hooks = reduce ($kb[0].hooks | to_entries[]) as $e
+       (.hooks // {}; .[$e.key] = ((.[$e.key] // []) + $e.value))
+   ' ~/.claude/settings.json.bak > ~/.claude/settings.json
+   ```
+   For one project only, target `<project>/.claude/settings.json` instead.
+   To remove later, restore the backup or delete the entries whose command contains `X-Keybeacon`.
+
+The hooks only need `curl` on the Claude Code machine (present on macOS, most
+Linux distros, WSL, and Windows 10+/Git Bash). If you'd rather not depend on
+curl, replace each hook command with `keybeacon hook` (binary must be on PATH).
+
+Check it end to end without hardware:
+
+```sh
+keybeacon daemon --fake        # terminal 1: logs every colour change
+claude                          # terminal 2: send a prompt, watch terminal 1
+keybeacon status                # terminal 3: sessions + combined state
+```
+
 ### WSL2
 
 Run the **Windows** daemon (`keybeacon.exe`) – the key stays attached to Windows.
