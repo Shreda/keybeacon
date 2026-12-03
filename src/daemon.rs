@@ -8,15 +8,18 @@ use crate::state::{classify, Action, HookInput, Sessions, Status, Timeouts};
 use crate::via::{Lighting, Transport, Via, EFFECT_BREATHING, EFFECT_SOLID};
 use anyhow::{Context, Result};
 use serde::Deserialize;
+use serde::Serialize;
 use serde_json::json;
 use std::io::Read;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 pub const AUTH_HEADER: &str = "X-Keybeacon";
 const MAX_BODY: u64 = 1 << 20;
-const TICK: Duration = Duration::from_millis(40);
+/// Longest the controller sleeps; bounds how late session timeouts fire.
+const MAX_SLEEP: Duration = Duration::from_secs(1);
 const RECONNECT_EVERY: Duration = Duration::from_secs(2);
 
 /// What it looks like before we ever touched it, if we can't read it.
@@ -46,7 +49,6 @@ pub enum IdleMode {
 
 #[derive(Debug, Clone)]
 pub struct Config {
-    pub listen: String,
     pub brightness: u8,
     pub working_hue: u8,
     pub waiting_hue: u8,
@@ -103,12 +105,6 @@ fn waiting(cfg: &Config, on: bool) -> Lighting {
     }
 }
 
-/// True if `l` is a frame we render (so it is not the user's own config).
-fn is_ours(cfg: &Config, l: &Lighting) -> bool {
-    let same = |a: &Lighting| a.effect == l.effect && a.hue == l.hue && a.sat == l.sat;
-    same(&working(cfg)) || same(&waiting(cfg, true))
-}
-
 pub fn render(
     cfg: &Config,
     status: Status,
@@ -139,11 +135,20 @@ struct Link {
     sent: Option<Lighting>,
 }
 
+/// The user's own lighting, persisted so a daemon that dies while the key is
+/// green or red can still put the right lighting back after it restarts.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct Snapshot {
+    idle: Lighting,
+    /// True while the key shows our colours instead of `idle`.
+    showing_ours: bool,
+}
+
 pub struct Controller {
     cfg: Config,
     connect: Connector,
     link: Option<Link>,
-    idle: Lighting,
+    snapshot: Snapshot,
     next_attempt: Instant,
     last_err: Option<String>,
     sessions: Sessions,
@@ -153,16 +158,26 @@ pub struct Controller {
 impl Controller {
     pub fn new(cfg: Config, connect: Connector) -> Self {
         let sessions = Sessions::new(cfg.timeouts);
-        let idle = load_snapshot(cfg.snapshot_file.as_ref()).unwrap_or(FALLBACK_IDLE);
+        let snapshot = load_snapshot(cfg.snapshot_file.as_ref()).unwrap_or(Snapshot {
+            idle: FALLBACK_IDLE,
+            showing_ours: false,
+        });
         Self {
             cfg,
             connect,
             link: None,
-            idle,
+            snapshot,
             next_attempt: Instant::now(),
             last_err: None,
             sessions,
             last_status: Status::Idle,
+        }
+    }
+
+    fn set_snapshot(&mut self, snapshot: Snapshot) {
+        if snapshot != self.snapshot {
+            self.snapshot = snapshot;
+            save_snapshot(self.cfg.snapshot_file.as_ref(), &snapshot);
         }
     }
 
@@ -171,27 +186,29 @@ impl Controller {
             return;
         }
         self.next_attempt = now + RECONNECT_EVERY;
-        let res = (|| -> Result<Link> {
+        let res = (|| -> Result<(Via, Lighting)> {
             let mut via = Via::new((self.connect)()?);
             let ver = via.protocol_version().context("VIA protocol version")?;
             let cur = via.get_lighting().context("read current lighting")?;
             log::info!("connected (VIA protocol {ver:#06x}), current lighting {cur:?}");
-            if is_ours(&self.cfg, &cur) {
-                // Left over from a previous run that didn't exit cleanly;
-                // keep the remembered snapshot instead.
-                log::info!(
-                    "key is showing one of our colours; keeping saved idle lighting {:?}",
-                    self.idle
-                );
+            Ok((via, cur))
+        })();
+        let res = res.map(|(via, cur)| {
+            if self.snapshot.showing_ours {
+                // An earlier run left our colours on the key (or the key was
+                // unplugged mid-session): keep the lighting we saved before.
+                log::info!("keeping saved idle lighting {:?}", self.snapshot.idle);
             } else {
-                self.idle = cur;
-                save_snapshot(self.cfg.snapshot_file.as_ref(), &cur);
+                self.set_snapshot(Snapshot {
+                    idle: cur,
+                    showing_ours: false,
+                });
             }
-            Ok(Link {
+            Link {
                 via,
                 sent: Some(cur),
-            })
-        })();
+            }
+        });
         match res {
             Ok(link) => {
                 self.link = Some(link);
@@ -210,21 +227,27 @@ impl Controller {
         }
     }
 
-    fn push(&mut self, target: Lighting) {
+    /// Send `target` to the key if it differs from what it shows. Returns
+    /// whether the key now shows `target`.
+    fn push(&mut self, target: Lighting) -> bool {
         let Some(link) = self.link.as_mut() else {
-            return;
+            return false;
         };
         if link.sent == Some(target) {
-            return;
+            return true;
         }
-        match link.via.apply(&target, link.sent.as_ref()) {
-            Ok(()) => link.sent = Some(target),
-            Err(e) => {
-                log::warn!("lost keyboard: {e:#}");
-                self.link = None;
-                self.next_attempt = Instant::now() + Duration::from_millis(500);
-            }
+        if let Err(e) = link.via.apply(&target, link.sent.as_ref()) {
+            log::warn!("lost keyboard: {e:#}");
+            self.link = None;
+            self.next_attempt = Instant::now() + Duration::from_millis(500);
+            return false;
         }
+        link.sent = Some(target);
+        self.set_snapshot(Snapshot {
+            idle: self.snapshot.idle,
+            showing_ours: target != self.snapshot.idle,
+        });
+        true
     }
 
     pub fn handle(&mut self, msg: Msg, now: Instant) -> bool {
@@ -248,7 +271,7 @@ impl Controller {
                     "status": status,
                     "connected": self.link.is_some(),
                     "device_error": self.last_err,
-                    "idle_lighting": self.idle,
+                    "idle_lighting": self.snapshot.idle,
                     "sessions": self.sessions.view(now),
                 }));
             }
@@ -265,34 +288,50 @@ impl Controller {
             log::info!("status {:?} -> {:?}", self.last_status, status);
             self.last_status = status;
         }
-        let target = render(&self.cfg, status, since, now, &self.idle);
+        let target = render(&self.cfg, status, since, now, &self.snapshot.idle);
         self.push(target);
+    }
+
+    /// How long the loop can sleep before something needs doing: the next
+    /// blink flip, the next reconnect attempt, or MAX_SLEEP for timeouts.
+    /// Incoming messages wake it early regardless.
+    fn next_wake(&self, now: Instant) -> Duration {
+        let mut wait = MAX_SLEEP;
+        if self.link.is_none() {
+            wait = wait.min(self.next_attempt.saturating_duration_since(now));
+        }
+        let (status, since) = self.sessions.overall();
+        if let (Status::Waiting, Some(since), WaitingStyle::Blink) =
+            (status, since, self.cfg.waiting_style)
+        {
+            let period = self.cfg.blink_ms.max(1);
+            let elapsed = now.saturating_duration_since(since).as_millis() as u64;
+            wait = wait.min(Duration::from_millis(period - elapsed % period));
+        }
+        wait
     }
 
     /// Put the user's lighting back before exiting.
     pub fn restore(&mut self) {
-        let idle = self.idle;
-        self.push(idle);
-        log::info!("restored idle lighting");
+        if self.push(self.snapshot.idle) {
+            log::info!("restored idle lighting");
+        }
     }
 
     pub fn run(&mut self, rx: Receiver<Msg>) {
         loop {
-            match rx.recv_timeout(TICK) {
-                Ok(msg) => {
-                    if !self.handle(msg, Instant::now()) {
-                        break;
-                    }
-                    // Drain anything else queued before rendering.
-                    while let Ok(msg) = rx.try_recv() {
-                        if !self.handle(msg, Instant::now()) {
-                            self.restore();
-                            return;
-                        }
-                    }
-                }
-                Err(RecvTimeoutError::Timeout) => {}
+            let first = match rx.recv_timeout(self.next_wake(Instant::now())) {
+                Ok(msg) => Some(msg),
+                Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => break,
+            };
+            // Handle everything queued before rendering; stop on Shutdown.
+            let keep_running = first
+                .into_iter()
+                .chain(rx.try_iter())
+                .all(|msg| self.handle(msg, Instant::now()));
+            if !keep_running {
+                break;
             }
             self.tick(Instant::now());
         }
@@ -300,17 +339,17 @@ impl Controller {
     }
 }
 
-fn load_snapshot(path: Option<&PathBuf>) -> Option<Lighting> {
+fn load_snapshot(path: Option<&PathBuf>) -> Option<Snapshot> {
     let data = std::fs::read(path?).ok()?;
     serde_json::from_slice(&data).ok()
 }
 
-fn save_snapshot(path: Option<&PathBuf>, l: &Lighting) {
+fn save_snapshot(path: Option<&PathBuf>, s: &Snapshot) {
     let Some(path) = path else { return };
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if let Err(e) = std::fs::write(path, serde_json::to_vec_pretty(l).unwrap()) {
+    if let Err(e) = std::fs::write(path, serde_json::to_vec_pretty(s).unwrap()) {
         log::warn!("could not save idle lighting to {}: {e}", path.display());
     }
 }
@@ -350,10 +389,32 @@ pub fn serve(listen: &str, tx: Sender<Msg>) -> Result<()> {
     Ok(())
 }
 
+/// Accept only `localhost` or an IP literal in the Host header. A web page
+/// using DNS rebinding (its own domain re-pointed at 127.0.0.1) is
+/// same-origin with us and could read /status and send our custom header,
+/// but its requests still carry its domain name as the Host.
+fn host_allowed(host: Option<&str>) -> bool {
+    let Some(host) = host else { return false };
+    let name = match host.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or(""),
+        None => host.rsplit_once(':').map_or(host, |(name, _port)| name),
+    };
+    name.eq_ignore_ascii_case("localhost") || name.parse::<IpAddr>().is_ok()
+}
+
 fn route(req: &mut tiny_http::Request, tx: &Sender<Msg>) -> (u16, String) {
     use tiny_http::Method::*;
     let path = req.url().split('?').next().unwrap_or("").to_string();
     let method = req.method().clone();
+
+    let host = req
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Host"))
+        .map(|h| h.value.as_str());
+    if !host_allowed(host) {
+        return (403, r#"{"error":"Host must be localhost or an IP"}"#.into());
+    }
 
     if method == Get && path == "/status" {
         let (rtx, rrx) = mpsc::channel();
@@ -424,7 +485,6 @@ mod tests {
 
     fn cfg() -> Config {
         Config {
-            listen: String::new(),
             brightness: 200,
             working_hue: 85,
             waiting_hue: 0,
@@ -492,7 +552,13 @@ mod tests {
             hue: 170,
             sat: 100,
         };
-        save_snapshot(Some(&snap), &user);
+        save_snapshot(
+            Some(&snap),
+            &Snapshot {
+                idle: user,
+                showing_ours: true,
+            },
+        );
 
         let mut fake = FakeDevice::new();
         fake.log_changes = false;
@@ -528,5 +594,87 @@ mod tests {
         );
         assert_eq!(a, b);
         assert_eq!(a.effect, EFFECT_BREATHING);
+    }
+
+    fn controller_with(dev: &Arc<Mutex<FakeDevice>>, c: Config) -> Controller {
+        let d = dev.clone();
+        Controller::new(
+            c,
+            Box::new(move || Ok(Box::new(Shared(d.clone())) as Box<dyn Transport>)),
+        )
+    }
+
+    #[test]
+    fn green_user_lighting_is_remembered() {
+        // The user's own lighting happens to equal our "working" frame.
+        let mut fake = FakeDevice::new();
+        fake.log_changes = false;
+        fake.state = working(&cfg());
+        let dev = Arc::new(Mutex::new(fake));
+        let mut c = controller_with(&dev, cfg());
+        c.tick(Instant::now());
+        assert_eq!(c.snapshot.idle, working(&cfg()));
+        assert!(!c.snapshot.showing_ours);
+    }
+
+    #[test]
+    fn snapshot_tracks_showing_ours() {
+        let dir = std::env::temp_dir().join(format!("keybeacon-flag-{}", std::process::id()));
+        let snap = dir.join("idle.json");
+        let dev = Arc::new(Mutex::new(FakeDevice::new()));
+        dev.lock().unwrap().log_changes = false;
+        let mut c = controller_with(
+            &dev,
+            Config {
+                snapshot_file: Some(snap.clone()),
+                ..cfg()
+            },
+        );
+        let t0 = Instant::now();
+        c.tick(t0);
+        c.handle(hook("s", "UserPromptSubmit"), t0);
+        c.tick(t0);
+        assert!(load_snapshot(Some(&snap)).unwrap().showing_ours);
+        c.restore();
+        assert!(!load_snapshot(Some(&snap)).unwrap().showing_ours);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sleeps_until_next_blink_flip() {
+        let dev = Arc::new(Mutex::new(FakeDevice::new()));
+        dev.lock().unwrap().log_changes = false;
+        let mut c = controller_with(&dev, cfg());
+        let t0 = Instant::now();
+        c.tick(t0);
+        assert_eq!(c.next_wake(t0), MAX_SLEEP, "idle and connected");
+        c.handle(hook("s", "Stop"), t0);
+        c.tick(t0);
+        assert_eq!(
+            c.next_wake(t0 + Duration::from_millis(200)),
+            Duration::from_millis(300)
+        );
+    }
+
+    #[test]
+    fn host_header_check() {
+        for ok in [
+            "127.0.0.1:17811",
+            "localhost:17811",
+            "LOCALHOST",
+            "[::1]:17811",
+            "172.20.0.1:17811",
+        ] {
+            assert!(host_allowed(Some(ok)), "{ok}");
+        }
+        for bad in [
+            "evil.example:17811",
+            "evil.example",
+            "127.0.0.1.nip.io:17811",
+            "",
+        ] {
+            assert!(!host_allowed(Some(bad)), "{bad}");
+        }
+        assert!(!host_allowed(None));
     }
 }

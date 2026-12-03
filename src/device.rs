@@ -1,6 +1,6 @@
 //! Real hardware transport: the keyboard's VIA raw HID interface.
 
-use crate::via::{Transport, CMD_UNHANDLED, REPORT_LEN};
+use crate::via::{Transport, CMD_GET_PROTOCOL_VERSION, CMD_UNHANDLED, REPORT_LEN};
 use anyhow::{anyhow, bail, Context, Result};
 use hidapi::{HidApi, HidDevice};
 
@@ -52,8 +52,14 @@ impl Transport for HidTransport {
             if n == 0 {
                 bail!("timed out waiting for reply to {:#04x}", req[0]);
             }
-            if buf[0] == CMD_UNHANDLED || buf[..3] == req[..3] || (req[0] == 0x01 && buf[0] == 0x01)
-            {
+            // Version replies overwrite bytes 1-2, so match on the command
+            // byte alone; get/set replies echo command, channel and value id.
+            let matches = if req[0] == CMD_GET_PROTOCOL_VERSION {
+                buf[0] == req[0]
+            } else {
+                buf[..3] == req[..3]
+            };
+            if matches || buf[0] == CMD_UNHANDLED {
                 return Ok(buf);
             }
         }

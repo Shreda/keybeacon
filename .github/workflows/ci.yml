@@ -5,6 +5,9 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  schedule:
+    # Daily, so advisories published after the last push still fail CI.
+    - cron: "17 6 * * *"
 
 # Least privilege by default; jobs opt in to more.
 permissions:
@@ -12,6 +15,7 @@ permissions:
 
 jobs:
   lint:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,7 +39,21 @@ jobs:
       # Fails on known-vulnerable dependencies (RustSec advisory DB).
       - run: cargo audit
 
+  dependency-review:
+    # Blocks PRs that add dependencies (crates or actions) with known vulnerabilities.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write # post the summary comment when it fails
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: low
+          comment-summary-in-pr: on-failure
+
   build:
+    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:

@@ -30,7 +30,8 @@ never writes to the key's storage.
 
 POST requests need an `X-Keybeacon` header. Browsers can't add that header to a
 cross-site request without a CORS preflight, which the daemon never approves, so web
-pages can't drive the light.
+pages can't drive the light. The daemon also rejects any `Host` other than `localhost`
+or an IP address, which blocks DNS rebinding.
 
 `--listen 0.0.0.0:17811` (for WSL without mirrored networking) exposes the same
 unauthenticated endpoint to your network. Restrict the port to the WSL subnet in your

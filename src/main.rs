@@ -96,8 +96,7 @@ enum Cmd {
     Status(UrlArg),
     /// Manually set a session's state, e.g. `set waiting` (`set clear` removes it).
     Set {
-        #[arg(value_parser = ["working", "waiting", "idle", "clear"])]
-        state: String,
+        state: SetState,
         #[arg(long, default_value = "manual")]
         session: String,
         #[command(flatten)]
@@ -119,6 +118,15 @@ enum Cmd {
     },
     /// Remove the login item installed by install-startup.
     UninstallStartup,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum SetState {
+    Working,
+    Waiting,
+    Idle,
+    /// Remove the session.
+    Clear,
 }
 
 fn hex16(s: &str) -> Result<u16, String> {
@@ -153,9 +161,11 @@ fn main() -> Result<()> {
             session,
             url,
         } => {
-            let status: Option<Status> = match state.as_str() {
-                "clear" => None,
-                s => Some(serde_json::from_value(serde_json::Value::String(s.into()))?),
+            let status = match state {
+                SetState::Working => Some(Status::Working),
+                SetState::Waiting => Some(Status::Waiting),
+                SetState::Idle => Some(Status::Idle),
+                SetState::Clear => None,
             };
             let body = serde_json::json!({ "session_id": session, "status": status }).to_string();
             client::request(
@@ -175,8 +185,8 @@ fn main() -> Result<()> {
             let list = device::list(all)?;
             if list.is_empty() {
                 println!(
-                    "No {} HID devices found.",
-                    if all { "" } else { "Keychron" }
+                    "No {}HID devices found.",
+                    if all { "" } else { "Keychron " }
                 );
             }
             for l in list {
@@ -220,7 +230,6 @@ fn run_daemon(a: DaemonArgs) -> Result<()> {
         }
     }
     let cfg = Config {
-        listen: a.listen.clone(),
         brightness: a.brightness,
         working_hue: a.working_hue,
         waiting_hue: a.waiting_hue,
@@ -237,7 +246,7 @@ fn run_daemon(a: DaemonArgs) -> Result<()> {
     };
 
     let (tx, rx) = std::sync::mpsc::channel();
-    daemon::serve(&cfg.listen, tx.clone())?;
+    daemon::serve(&a.listen, tx.clone())?;
     let stop = tx.clone();
     ctrlc::set_handler(move || {
         let _ = stop.send(Msg::Shutdown);
