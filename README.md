@@ -53,6 +53,32 @@ call is a ~ms localhost POST, capped at 1s, and never fails the hook.
 **Known gap:** pressing Esc to interrupt Claude fires no hook. The key stays
 green until the next event, or until `--working-timeout-min` (15 min) elapses.
 
+## Quick start: macOS
+
+```sh
+# 1. Binary (Apple Silicon; use *x86_64-apple* on Intel)
+gh release download --repo Shreda/keybeacon --pattern '*aarch64-apple*'
+tar -xzf keybeacon-aarch64-apple-darwin.tar.gz
+mkdir -p ~/.local/bin && mv keybeacon ~/.local/bin/
+xattr -d com.apple.quarantine ~/.local/bin/keybeacon 2>/dev/null || true   # only needed if Gatekeeper blocks it
+
+# 2. Hardware check (key plugged in, Keychron Launcher closed): green 3s, red flash 4s, restore
+~/.local/bin/keybeacon devices    # expect: 3434:040b ... <-- VIA raw HID
+~/.local/bin/keybeacon test
+
+# 3. Run at login (also starts it now)
+~/.local/bin/keybeacon install-startup
+~/.local/bin/keybeacon status
+```
+
+```
+# 4. In Claude Code
+/plugin marketplace add Shreda/keybeacon
+/plugin install keybeacon@keybeacon
+```
+
+Restart Claude Code. Done. Details and other platforms below.
+
 ## Install
 
 ### 1. Daemon (on the machine the key is plugged into)
@@ -79,7 +105,9 @@ keybeacon install-startup            # extra daemon flags may follow, e.g. --wai
 
 * **Windows** – adds a hidden-window script to the Startup folder; logs to
   `%LOCALAPPDATA%\keybeacon\daemon.log`. Run the printed `wscript ...` command to start it now.
-* **macOS** – adds a LaunchAgent. macOS may ask to allow *Input Monitoring* for the binary.
+* **macOS** – adds a LaunchAgent (`~/Library/LaunchAgents/com.github.keybeacon.plist`) and starts it
+  with `launchctl bootstrap`; logs to `~/Library/Application Support/keybeacon/daemon.log`.
+  `uninstall-startup` stops and removes it.
 * **Linux** – adds a systemd user unit. Install the udev rule first so your user can open the key:
   `sudo cp contrib/99-keybeacon.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger`
 
@@ -200,6 +228,11 @@ hooks without hardware.
 * **`keybeacon status` → connection refused** – daemon not running, or (WSL) not reachable; see WSL2 above.
 * **`connected: false`** – check `device_error`. The key isn't plugged in, or
   something else holds it (close Keychron Launcher / VIA tabs), or on Linux the udev rule is missing.
+  On macOS, if `keybeacon devices` lists the key but opening it fails, allow the binary under
+  System Settings › Privacy & Security › Input Monitoring (normally not needed: the daemon only
+  opens the vendor-defined raw HID interface, not the keyboard itself).
+* **macOS: "cannot be opened because the developer cannot be verified"** – the release binary is
+  unsigned. `xattr -d com.apple.quarantine ~/.local/bin/keybeacon`, or build from source with `cargo build --release`.
 * **Idle lighting is wrong** – the daemon remembers your lighting in
   `idle-lighting.json` (in `%LOCALAPPDATA%\keybeacon`, `~/Library/Application Support/keybeacon`
   or `~/.local/state/keybeacon`). If you changed it in Keychron Launcher, restart the daemon,

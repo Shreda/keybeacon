@@ -30,6 +30,31 @@ jobs:
         run: cargo test --locked
       - name: Build
         run: cargo build --locked --release --target ${{ matrix.target }}
+      - name: Smoke test (real binary, shipped hook command, fake key)
+        if: runner.os != 'Windows' && matrix.target != 'x86_64-apple-darwin'
+        shell: bash
+        run: |
+          B=target/${{ matrix.target }}/release/keybeacon
+          echo "::group::devices --all (exercises IOKit / hidraw enumeration)"
+          $B devices --all || echo "enumeration failed (no HID on runner?)"
+          echo "::endgroup::"
+          $B daemon --fake > daemon.log 2>&1 &
+          sleep 1
+          send() {
+            event="$1"
+            cmd=$(jq -r --arg e "$event" '.hooks[$e][0].hooks[0].command' plugins/keybeacon/hooks/hooks.json)
+            echo "{\"session_id\":\"ci\",\"hook_event_name\":\"$event\"}" | bash -c "$cmd"
+          }
+          send SessionStart; send UserPromptSubmit; send PreToolUse
+          $B status | tee s1.json; grep -q '"status": "working"' s1.json
+          send Stop
+          $B status | tee s2.json; grep -q '"status": "waiting"' s2.json
+          send SessionEnd
+          $B status | tee s3.json; grep -q '"status": "idle"' s3.json
+          kill %1; wait || true
+          cat daemon.log
+          grep -q 'hue: 85' daemon.log   # went green
+          grep -q 'hue: 0, sat: 255' daemon.log   # went red
       - name: Package
         shell: bash
         run: |

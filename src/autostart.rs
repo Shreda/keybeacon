@@ -112,17 +112,48 @@ pub fn install(extra: &[String]) -> Result<()> {
     );
     let path = plist_path()?;
     std::fs::create_dir_all(path.parent().unwrap())?;
+    // Replace any running copy so a re-install picks up new flags/binary.
+    let _ = launchctl(&["bootout", &format!("{}/{LABEL}", gui_domain()?)]);
     std::fs::write(&path, plist)?;
     println!("Installed {}", path.display());
-    println!("Start it now:  launchctl load -w \"{}\"", path.display());
+    match launchctl(&["bootstrap", &gui_domain()?, &path.display().to_string()]) {
+        Ok(()) => println!("Started (and will start at every login)."),
+        Err(e) => println!(
+            "Could not start it now ({e:#}). Try:  launchctl bootstrap {} \"{}\"",
+            gui_domain()?,
+            path.display()
+        ),
+    }
     println!("Log file: {}", log.display());
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn gui_domain() -> Result<String> {
+    let out = std::process::Command::new("id").arg("-u").output()?;
+    Ok(format!(
+        "gui/{}",
+        String::from_utf8_lossy(&out.stdout).trim()
+    ))
+}
+
+#[cfg(target_os = "macos")]
+fn launchctl(args: &[&str]) -> Result<()> {
+    let out = std::process::Command::new("launchctl")
+        .args(args)
+        .output()?;
+    if !out.status.success() {
+        anyhow::bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
 pub fn uninstall() -> Result<()> {
     let path = plist_path()?;
-    println!("First run:  launchctl unload -w \"{}\"", path.display());
+    if let Err(e) = launchctl(&["bootout", &format!("{}/{LABEL}", gui_domain()?)]) {
+        println!("(daemon was not running: {e:#})");
+    }
     std::fs::remove_file(&path).with_context(|| format!("remove {}", path.display()))?;
     println!("Removed {}", path.display());
     Ok(())
