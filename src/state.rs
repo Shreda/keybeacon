@@ -50,7 +50,9 @@ pub fn classify(h: &HookInput) -> Action {
         | "ElicitationResult" => Action::Set(Working),
 
         // Claude needs the user.
-        "PermissionRequest" | "Elicitation" | "Stop" | "StopFailure" => Action::Set(Waiting),
+        "PermissionRequest" | "Elicitation" | "Stop" | "StopFailure" | "Interrupt" => {
+            Action::Set(Waiting)
+        }
         "Notification" => match h.notification_type.as_deref() {
             Some(
                 "permission_prompt"
@@ -97,7 +99,7 @@ struct Session {
 #[derive(Debug, Clone, Copy)]
 pub struct Timeouts {
     /// Working with no events for this long drops to idle. Covers Esc
-    /// interrupts, which fire no Stop hook.
+    /// interrupts on Claude Code before 2.1.335, which has no Interrupt hook.
     pub working: Duration,
     /// Waiting this long drops to idle. Covers sessions killed without a
     /// SessionEnd (closed terminal, crash).
@@ -243,6 +245,7 @@ mod tests {
         assert_eq!(classify(&ev("PreToolUse")), Action::Set(Working));
         assert_eq!(classify(&ev("PermissionRequest")), Action::Set(Waiting));
         assert_eq!(classify(&ev("Stop")), Action::Set(Waiting));
+        assert_eq!(classify(&ev("Interrupt")), Action::Set(Waiting));
         assert_eq!(classify(&ev("SessionStart")), Action::Set(Idle));
         assert_eq!(classify(&ev("SessionEnd")), Action::Remove);
         assert_eq!(classify(&ev("SubagentStop")), Action::Ignore);
@@ -287,6 +290,22 @@ mod tests {
             ("PermissionRequest", Waiting),
             ("PostToolUse", Working),
             ("Stop", Waiting),
+        ] {
+            s.apply("x", e, None, classify(&ev(e)), now);
+            assert_eq!(s.overall().0, want, "after {e}");
+        }
+    }
+
+    #[test]
+    fn interrupt_flow() {
+        let now = Instant::now();
+        let mut s = Sessions::default();
+        for (e, want) in [
+            ("UserPromptSubmit", Working),
+            ("PreToolUse", Working),
+            // Esc mid-tool: no PostToolUse or Stop follows.
+            ("Interrupt", Waiting),
+            ("UserPromptSubmit", Working),
         ] {
             s.apply("x", e, None, classify(&ev(e)), now);
             assert_eq!(s.overall().0, want, "after {e}");

@@ -71,8 +71,8 @@ struct DaemonArgs {
     /// What the key shows when no session is working or waiting.
     #[arg(long, value_enum, default_value_t = IdleMode::Restore)]
     idle: IdleMode,
-    /// Minutes with no events before "working" falls back to idle (Esc
-    /// interrupts fire no hook, so this catches them).
+    /// Minutes with no events before "working" falls back to idle
+    /// (catches Esc interrupts on Claude Code before 2.1.335).
     #[arg(long, default_value_t = 15)]
     working_timeout_min: u64,
     /// Minutes before "waiting" falls back to idle (catches killed sessions).
