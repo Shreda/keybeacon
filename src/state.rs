@@ -20,6 +20,8 @@ pub enum Status {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Set(Status),
+    /// Keep a working session from timing out without changing its status.
+    Touch,
     Remove,
     Ignore,
 }
@@ -38,6 +40,29 @@ pub struct HookInput {
     pub agent_id: Option<String>,
     #[serde(default)]
     pub cwd: Option<String>,
+    /// On Stop: tasks still in flight when the main agent's turn ended.
+    #[serde(default)]
+    pub background_tasks: Vec<BackgroundTask>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct BackgroundTask {
+    #[serde(default, rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub status: String,
+}
+
+impl BackgroundTask {
+    /// Agent work the main agent will wake up for when it finishes. Shell
+    /// tasks and monitors don't count: a dev server can run for days.
+    fn is_running_agent(&self) -> bool {
+        matches!(self.kind.as_str(), "subagent" | "workflow" | "teammate")
+            && !matches!(
+                self.status.as_str(),
+                "completed" | "failed" | "killed" | "stopped" | "cancelled"
+            )
+    }
 }
 
 /// Map a hook event to what it means for this session's light.
@@ -48,6 +73,16 @@ pub fn classify(h: &HookInput) -> Action {
         "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure"
         | "PostToolBatch" | "PermissionDenied" | "PreCompact" | "PostCompact"
         | "ElicitationResult" => Action::Set(Working),
+
+        // The main agent ended its turn but background agents are still going;
+        // it gets woken (and fires Stop again) when they finish.
+        "Stop"
+            if h.background_tasks
+                .iter()
+                .any(BackgroundTask::is_running_agent) =>
+        {
+            Action::Set(Working)
+        }
 
         // Claude needs the user.
         "PermissionRequest" | "Elicitation" | "Stop" | "StopFailure" | "Interrupt" => {
@@ -71,9 +106,13 @@ pub fn classify(h: &HookInput) -> Action {
 
     // Subagents (especially background ones) keep firing tool hooks while the
     // main agent is parked on a prompt. Let them raise attention, never lower
-    // it, so a pending permission prompt can't be hidden by green.
+    // it, so a pending permission prompt can't be hidden by green. Their
+    // activity does keep a working session from timing out.
     if h.agent_id.is_some() && action != Action::Set(Waiting) {
-        return Action::Ignore;
+        return match action {
+            Action::Set(Working) => Action::Touch,
+            _ => Action::Ignore,
+        };
     }
     action
 }
@@ -142,6 +181,13 @@ impl Sessions {
     ) {
         match action {
             Action::Ignore => {}
+            Action::Touch => {
+                if let Some(s) = self.map.get_mut(session_id) {
+                    if s.status == Status::Working {
+                        s.touched = now;
+                    }
+                }
+            }
             Action::Remove => {
                 self.map.remove(session_id);
             }
@@ -260,6 +306,8 @@ mod tests {
     fn subagents_can_only_raise_attention() {
         let mut h = ev("PreToolUse");
         h.agent_id = Some("a1".into());
+        assert_eq!(classify(&h), Action::Touch);
+        h.hook_event_name = "SubagentStop".into();
         assert_eq!(classify(&h), Action::Ignore);
         h.hook_event_name = "PermissionRequest".into();
         assert_eq!(classify(&h), Action::Set(Waiting));
@@ -310,6 +358,57 @@ mod tests {
             s.apply("x", e, None, classify(&ev(e)), now);
             assert_eq!(s.overall().0, want, "after {e}");
         }
+    }
+
+    fn task(kind: &str, status: &str) -> BackgroundTask {
+        BackgroundTask {
+            kind: kind.into(),
+            status: status.into(),
+        }
+    }
+
+    #[test]
+    fn stop_with_background_agents_stays_working() {
+        let mut h = ev("Stop");
+        h.background_tasks = vec![task("shell", "running")];
+        assert_eq!(classify(&h), Action::Set(Waiting));
+        h.background_tasks.push(task("subagent", "completed"));
+        assert_eq!(classify(&h), Action::Set(Waiting));
+        h.background_tasks.push(task("subagent", "running"));
+        assert_eq!(classify(&h), Action::Set(Working));
+
+        let h: HookInput = serde_json::from_str(
+            r#"{"hook_event_name":"Stop","background_tasks":[{"id":"t","type":"workflow","status":"running"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(classify(&h), Action::Set(Working));
+    }
+
+    #[test]
+    fn subagent_activity_defers_working_timeout() {
+        let t0 = Instant::now();
+        let mut s = Sessions::new(Timeouts {
+            working: Duration::from_secs(10),
+            ..Default::default()
+        });
+        s.apply("x", "Stop", None, Action::Set(Working), t0);
+        s.apply(
+            "x",
+            "PreToolUse",
+            None,
+            Action::Touch,
+            t0 + Duration::from_secs(8),
+        );
+        s.expire(t0 + Duration::from_secs(15));
+        assert_eq!(s.overall().0, Working);
+        s.expire(t0 + Duration::from_secs(19));
+        assert_eq!(s.overall().0, Idle);
+        // Touch never lifts a waiting session or creates one.
+        s.apply("x", "Stop", None, Action::Set(Waiting), t0);
+        s.apply("x", "PreToolUse", None, Action::Touch, t0);
+        s.apply("y", "PreToolUse", None, Action::Touch, t0);
+        assert_eq!(s.overall().0, Waiting);
+        assert_eq!(s.view(t0).len(), 1);
     }
 
     #[test]

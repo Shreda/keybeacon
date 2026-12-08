@@ -170,6 +170,10 @@ later. On older versions the key stays green until your next prompt or the 15-mi
 timeout. If you close a terminal without exiting
 Claude, that session stays red until the 8-hour timeout; `keybeacon reset` clears it.
 
+The key stays green while Claude's background agents (subagents, workflows, teammates)
+are still running after its turn ends, and turns red when they finish. Background shell
+commands such as a dev server don't keep it green.
+
 If idle lighting comes back wrong after you change it in Keychron Launcher, restart the
 daemon with `--resnapshot`.
 

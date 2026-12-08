@@ -1,6 +1,6 @@
 {
   "name": "keybeacon",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Status light for Claude Code: solid green while Claude works, flashing red while it waits for you. Needs the keybeacon daemon running where the Keychron Q0 Mini 8K is plugged in.",
   "author": {
     "name": "Shreda"
