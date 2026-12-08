@@ -26,7 +26,7 @@ stateDiagram-v2
     direction LR
     [*] --> Idle: session starts
     Idle --> Working: you send a prompt
-    Working --> Waiting: Claude finishes or asks permission
+    Working --> Waiting: Claude finishes, asks permission or is interrupted
     Waiting --> Working: you answer
     Working --> Idle: no events for 15 min
     Waiting --> Idle: 8 h with no answer
@@ -165,8 +165,9 @@ can't be reached.
 If status shows `"connected": false`, read `device_error`. Usually the key is unplugged,
 Keychron Launcher has it open, or on Linux the udev rule is missing.
 
-Pressing Esc to interrupt Claude doesn't send any event, so the key stays green until
-your next prompt or the 15-minute timeout. If you close a terminal without exiting
+Turning the key red when you press Esc to interrupt Claude needs Claude Code 2.1.335 or
+later. On older versions the key stays green until your next prompt or the 15-minute
+timeout. If you close a terminal without exiting
 Claude, that session stays red until the 8-hour timeout; `keybeacon reset` clears it.
 
 If idle lighting comes back wrong after you change it in Keychron Launcher, restart the
